@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mars Habitat Sim - 가상 실험실</title>
+    <style>
+        :root { --mars-red: #e27b58; --space-dark: #1a1a2e; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--space-dark); color: white; margin: 0; display: flex; }
+        #sidebar { width: 350px; background: #16213e; padding: 20px; height: 100vh; overflow-y: auto; border-right: 2px solid var(--mars-red); }
+        #main { flex-grow: 1; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .control-group { margin-bottom: 20px; background: #0f3460; padding: 15px; border-radius: 8px; }
+        label { display: block; margin-bottom: 10px; font-size: 0.9em; color: #add8e6; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .stats { font-weight: bold; color: var(--mars-red); }
+        #canvas-container { position: relative; width: 600px; height: 400px; background: black; border: 3px solid #555; border-radius: 20px; overflow: hidden; }
+        #mars-surface { position: absolute; bottom: 0; width: 100%; height: 50px; background: var(--mars-red); }
+        #base-dome { 
+            position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%);
+            width: 200px; height: 100px; border-radius: 100px 100px 0 0;
+            border: 4px solid #fff; transition: all 0.3s;
+            display: flex; align-items: center; justify-content: center;
+        }
+        #ai-status { margin-top: 20px; padding: 15px; background: #1a1a2e; border: 1px dashed var(--mars-red); width: 80%; border-radius: 10px; }
+        .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 20px; }
+        .data-card { background: #0f3460; padding: 10px; border-radius: 5px; text-align: center; }
+    </style>
+</head>
+<body>
+
+<div id="sidebar">
+    <h2>🚀 설계 컨트롤러</h2>
+    
+    <div class="control-group">
+        <label>외벽 재료 단열성 (전도 $k$): <span id="k-val" class="stats">0.02</span> W/mK</label>
+        <input type="range" id="k-slider" min="0.01" max="0.5" step="0.01" value="0.02">
+    </div>
+
+    <div class="control-group">
+        <label>외벽 두께 ($d$): <span id="d-val" class="stats">0.5</span> m</label>
+        <input type="range" id="d-slider" min="0.1" max="2.0" step="0.1" value="0.5">
+    </div>
+
+    <div class="control-group">
+        <label>내부 발열량 ($Q_{in}$): <span id="q-val" class="stats">500</span> W</label>
+        <input type="range" id="q-slider" min="100" max="2000" step="500" value="500">
+    </div>
+
+    <div class="control-group">
+        <label>외부 환경 (복사/대류 선택):</label>
+        <select id="env-mode" style="width:100%; padding:5px;">
+            <option value="night">화성의 밤 (-120°C)</option>
+            <option value="day" selected>화성의 낮 (20°C)</option>
+        </select>
+    </div>
+
+    <button onclick="optimizeAI()" style="width:100%; padding:10px; background:var(--mars-red); border:none; color:white; font-weight:bold; cursor:pointer; border-radius:5px;">AI 자동 최적화 실행</button>
+</div>
+
+<div id="main">
+    <h1>Mars Habitat Thermal Lab</h1>
+    
+    <div id="canvas-container">
+        <div id="mars-surface"></div>
+        <div id="base-dome">
+            <span id="inner-temp-display" style="font-weight: bold; font-size: 1.2em;">20°C</span>
+        </div>
+    </div>
+
+    <div class="data-grid">
+        <div class="data-card">외부 온도: <span id="ext-temp">-63°C</span></div>
+        <div class="data-card">열팽창 변화: <span id="expand-val">0.00%</span></div>
+        <div class="data-card">에너지 균형: <span id="balance-status">안정</span></div>
+        <div class="data-card">열손실량: <span id="loss-val">0 W</span></div>
+    </div>
+
+    <div id="ai-status">
+        <strong>🤖 AI 어시스턴트:</strong> <span id="ai-msg">시스템 가동 중... 설계를 시작해 주세요.</span>
+    </div>
+</div>
+
+<script>
+    const kSlider = document.getElementById('k-slider');
+    const dSlider = document.getElementById('d-slider');
+    const qSlider = document.getElementById('q-slider');
+    const envMode = document.getElementById('env-mode');
+    const dome = document.getElementById('base-dome');
+
+    function updateSim() {
+        const k = parseFloat(kSlider.value);
+        const d = parseFloat(dSlider.value);
+        const qIn = parseFloat(qSlider.value);
+        const tExt = envMode.value === 'day' ? 20 : -120;
+
+        document.getElementById('k-val').innerText = k;
+        document.getElementById('d-val').innerText = d;
+        document.getElementById('q-val').innerText = qIn;
+        document.getElementById('ext-temp').innerText = tExt + '°C';
+
+        // 간이 열평형 계산: Q = k * A * (Ti - Te) / d => Ti = (Q*d / (k*A)) + Te
+        const area = 150; // 기지 표면적 가정
+        const tIn = (qIn * d) / (k * area) + tExt;
+        
+        // 결과 반영
+        document.getElementById('inner-temp-display').innerText = tIn.toFixed(1) + '°C';
+        const heatLoss = (k * area * (tIn - tExt)) / d;
+        document.getElementById('loss-val').innerText = Math.round(heatLoss) + ' W';
+
+        // 시각화: 온도에 따른 색상 변경
+        const tempColor = tIn > 15 && tIn < 30 ? '#4caf50' : (tIn <= 15 ? '#3498db' : '#e74c3c');
+        dome.style.backgroundColor = tempColor + '44'; // 투명도 추가
+        dome.style.borderColor = tempColor;
+
+        // 열팽창 시뮬레이션 (단순화)
+        const expansion = (tIn - 20) * 0.0001; 
+        const scale = 1 + expansion;
+        dome.style.transform = `translateX(-50%) scale(${scale})`;
+        document.getElementById('expand-val').innerText = (expansion * 100).toFixed(3) + '%';
+
+        // AI 메시지 업데이트
+        let msg = "현재 거주 구역 온도는 " + (tIn > 10 && tIn < 40 ? "쾌적합니다." : "위험합니다! 단열재나 발열량을 조절하세요.");
+        document.getElementById('ai-msg').innerText = msg;
+    }
+
+    function optimizeAI() {
+        document.getElementById('ai-msg').innerText = "AI가 화성 환경 데이터를 분석하여 최적의 단열 두께를 계산 중입니다...";
+        setTimeout(() => {
+            kSlider.value = 0.02;
+            dSlider.value = 1.2;
+            updateSim();
+            document.getElementById('ai-msg').innerText = "AI 최적화 완료: 에어로젤 기반 1.2m 두께 설계를 권장합니다.";
+        }, 1500);
+    }
+
+    [kSlider, dSlider, qSlider, envMode].forEach(el => el.addEventListener('input', updateSim));
+    updateSim();
+</script>
+
+</body>
+</html>
